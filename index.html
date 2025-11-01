@@ -1,0 +1,453 @@
+<html lang="en" style="
+    background-color: lightblue;
+"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cashier - Live Orders</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    background: #f5f5f5;
+    padding: 20px;
+    direction: ltr;
+    text-align: left;
+  }
+  h2 { margin-bottom: 6px; }
+  #dateTime, #timeNow { color:#555; font-size:14px; margin-bottom:6px; }
+  #ordersContainer { margin-top:12px; display:flex; flex-direction:column; gap:12px; }
+  .order-card {
+    background: #fff;
+    padding:12px;
+    border-radius:12px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    display:flex;
+    justify-content:space-between;
+    gap:12px;
+    align-items:flex-start;
+  }
+  .order-info { flex:1; text-align:left; }
+  .order-info .small { font-size:14px; color:#555; margin-top:6px; }
+  .order-meta { width:230px; text-align:right; }
+  .order-meta .time { font-size:13px; color:#333; margin-bottom:8px; }
+  .order-meta .total { font-weight:bold; margin-bottom:8px; }
+  .controls button {
+    display:block;
+    width:100%;
+    margin-top:6px;
+    padding:8px 10px;
+    border-radius:8px;
+    border:none;
+    cursor:pointer;
+    color:#fff;
+  }
+
+
+
+
+  .btn-received { background:#28a745; }
+  .btn-delete { background:#e74c3c; }
+  .btn-print { background:#3498db; }
+  .total-box {
+    background: #fff;
+    border-radius:10px;
+    padding:12px;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.12);
+    font-size:18px;
+    font-weight:bold;
+    margin-top:14px;
+    text-align:right;
+  }
+
+  .controls button {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  transition:  0.2s;
+}
+
+.btn-print { background: #3498db; }
+.btn-print:hover { background: #217dbb; } /* غامق عند hover */
+
+.btn-received { background: #28a745; }
+.btn-received:hover { background: #1e7e34; } /* غامق عند hover */
+
+.btn-delete { background: #e74c3c; }
+.btn-delete:hover { background: #c0392b; } /* غامق عند hover */
+
+
+  /* .controls button:hover { opacity: 0.5; } */
+  @media print {
+    .controls, .total-box, h2, #dateTime, #timeNow { display:none !important; }
+  }
+</style>
+</head>
+<body style="
+    background-color: lightblue;
+">
+
+<h2>Cashier - Live Orders</h2>
+<div id="dateTime">Date: 01/11/2025</div>
+<div id="timeNow">Time: 10:19:09 AM</div>
+<div id="ordersContainer"></div>
+
+
+<audio id="alertSound" preload="auto">
+  <source src="https://cdn.pixabay.com/audio/2023/03/07/audio_4f5193c04c.mp3" type="audio/mpeg">
+</audio>
+
+
+
+
+
+
+
+
+<!-- ===== صوت تنبيه بدون موسيقى ===== -->
+<audio id="orderSound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
+import { getFirestore, collection, onSnapshot, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
+
+// ===== Firebase Config (الجديد) =====
+const firebaseConfig = {
+  apiKey: "AIzaSyBAsCwp71BSCo1qnyRn6AlWtHMru4oYSzk",
+  authDomain: "fish-market-fake.firebaseapp.com",
+  projectId: "fish-market-fake",
+  storageBucket: "fish-market-fake.firebasestorage.app",
+  messagingSenderId: "564246621185",
+  appId: "1:564246621185:web:f4d8bece656d4eb2a0a400",
+  measurementId: "G-K38ZKY2J5W"
+};
+
+// ===== Initialize Firebase =====
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+const ordersContainer = document.getElementById('ordersContainer');
+const alertSound = document.getElementById('orderSound');
+const grandTotalEl = document.getElementById('grandTotal');
+let knownOrderIds = new Set();
+
+// ===== تحديث الوقت والتاريخ =====
+function updateDateTime() {
+  const now = new Date();
+  const day = String(now.getDate()).padStart(2, '0');
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const year = now.getFullYear();
+
+  let hours = now.getHours();
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  const seconds = String(now.getSeconds()).padStart(2, '0');
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours = hours % 12 || 12;
+  hours = String(hours).padStart(2, '0');
+
+  document.getElementById('dateTime').textContent = `Date: ${day}/${month}/${year}`;
+  document.getElementById('timeNow').textContent = `Time: ${hours}:${minutes}:${seconds} ${ampm}`;
+}
+setInterval(updateDateTime, 1000);
+updateDateTime();
+
+// ===== تنسيق الوقت =====
+function formatTimestamp(ts) {
+  if (!ts) return '';
+  const d = ts.seconds ? new Date(ts.seconds * 1000) : new Date(ts);
+  return d.toLocaleString('en-GB', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true
+  });
+}
+
+// ===== حساب المجموع =====
+function calculateItemsTotal(items) {
+  return (items || []).reduce((s, it) => (s + (Number(it.price) || 0)), 0);
+}
+
+// ===== الطباعة =====
+function printSingleOrder(data) {
+  const items = data.items || [];
+  const receivedTime = formatTimestamp(data.timestamp);
+  const printedTime = new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+
+  let html = `<div style="font-family:Arial; padding:15px;">
+    <h2 style="margin:0 0 10px 0; font-size:18px;">${data.table || 'Table: -'}</h2>
+    <div>Received: ${receivedTime || '-'}</div>
+    <div>Printed: ${printedTime}</div>
+    <hr style="border:1px dashed #000; margin:8px 0;">`;
+
+  items.forEach(it => {
+    if (it.name && it.name.startsWith("Table:")) {
+      html += `<div><strong>${it.name}</strong></div>`;
+    } else {
+      html += `<div><strong>${it.name}</strong></div>
+               <div style="font-size:14px; margin-bottom:5px;">${it.section} - ${it.price} EGP | Option: ${it.option || '-'} | Note: ${it.comment || '-'}</div>
+               <hr style="border:1px dashed #000; margin:8px 0;">`;
+    }
+  });
+
+  html += `<div style="font-weight:bold;margin-top:10px;">Total: ${data.total ?? calculateItemsTotal(items)} EGP</div></div>`;
+
+  const originalContent = document.body.innerHTML;
+  document.body.innerHTML = html;
+  window.print();
+  document.body.innerHTML = originalContent;
+  location.reload();
+}
+
+// ===== عرض الأوردر =====
+function renderOrderCard(docId, data) {
+  const card = document.createElement('div');
+  card.className = 'order-card';
+  card.id = 'order_' + docId;
+
+  const infoDiv = document.createElement('div');
+  infoDiv.className = 'order-info';
+  infoDiv.innerHTML = `<strong>Table: ${data.table || '-'}</strong>`;
+
+  const items = Array.isArray(data.items) ? data.items : [];
+  items.forEach(it => {
+    const el = document.createElement('div');
+    el.className = 'small';
+    el.innerHTML = it.name && it.name.startsWith("Table:")
+      ? `<strong>${it.name}</strong>`
+      : `<strong>${it.name}</strong><br>${it.section} - ${it.price} EGP | Option: ${it.option || '-'} | Note: ${it.comment || '-'}`;
+    infoDiv.appendChild(el);
+  });
+
+  const metaDiv = document.createElement('div');
+  metaDiv.className = 'order-meta';
+  metaDiv.innerHTML = `
+    <div class="time">Received: ${formatTimestamp(data.timestamp)}</div>
+    <div class="total">Total: ${data.total ?? calculateItemsTotal(items)} EGP</div>
+  `;
+
+  const controls = document.createElement('div');
+  controls.className = 'controls';
+
+  const printBtn = document.createElement('button');
+  printBtn.className = 'btn-print';
+  printBtn.textContent = '🖨️ Print This Order';
+  printBtn.onclick = () => printSingleOrder(data);
+
+  const receivedBtn = document.createElement('button');
+  receivedBtn.className = 'btn-received';
+  receivedBtn.textContent = 'Mark Received';
+  receivedBtn.onclick = async () => {
+    await updateDoc(doc(db, 'orders', docId), { status: 'received' });
+    card.remove();
+    recalcGrandTotal();
+  };
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.className = 'btn-delete';
+  deleteBtn.textContent = 'Delete';
+  deleteBtn.onclick = async () => {
+    if (confirm('Delete this order?')) {
+      await deleteDoc(doc(db, 'orders', docId));
+      card.remove();
+      recalcGrandTotal();
+    }
+  };
+
+  controls.append(printBtn, receivedBtn, deleteBtn);
+  metaDiv.appendChild(controls);
+  card.append(infoDiv, metaDiv);
+  return card;
+}
+
+// ===== المجموع الكلي =====
+function recalcGrandTotal() {
+  let total = 0;
+  document.querySelectorAll('.order-card .total').forEach(t => {
+    total += parseFloat(t.textContent.replace(/[^\d.]/g, '')) || 0;
+  });
+  grandTotalEl.textContent = `Total (listed orders): ${total} EGP`;
+}
+
+// ===== مراقبة الأوردرات =====
+onSnapshot(collection(db, 'orders'), snapshot => {
+  snapshot.docChanges().forEach(change => {
+    const id = change.doc.id;
+    const data = change.doc.data();
+
+    if (change.type === 'added' && data.status !== 'received') {
+      const card = renderOrderCard(id, data);
+      ordersContainer.append(card);
+
+
+      if (!knownOrderIds.has(id)) {
+        knownOrderIds.add(id);
+
+        // 🔔 تشغيل صوت بييب مرتين
+        function playBeepTwice() {
+          alertSound.currentTime = 0;
+          alertSound.play().catch(() => {});
+          setTimeout(() => {
+            alertSound.currentTime = 0;
+            alertSound.play().catch(() => {});
+          }, 600);
+        }
+        playBeepTwice();
+      }
+    }
+
+    if (change.type === 'modified' && data.status === 'received') {
+      const el = document.getElementById('order_' + id);
+      if (el) el.remove();
+    }
+
+    if (change.type === 'removed') {
+      const el = document.getElementById('order_' + id);
+      if (el) el.remove();
+    }
+  });
+
+  recalcGrandTotal();
+});
+
+// ===== السماح بالصوت بعد أول تفاعل =====
+document.addEventListener('click', () => {
+  alertSound.play().then(() => {
+    alertSound.pause();
+    alertSound.currentTime = 0;
+    console.log('✅ Sound permission granted');
+  }).catch(err => console.log('Permission still blocked:', err));
+}, { once: true });
+
+
+
+(function(){
+  const threshold = 160;
+  const overlayId = 'devtools-overlay';
+  let devtoolsOpen = false;
+
+  // ----- Overlay رادع (يُعرض فقط عند كشف DevTools) -----
+  function createOverlay(){
+    if(document.getElementById(overlayId)) return;
+    const ov = document.createElement('div');
+    ov.id = overlayId;
+    ov.innerHTML = '<div style="font-family:Arial, sans-serif; font-size:18px; text-align:center;">Access blocked<br>Security policy</div>';
+    Object.assign(ov.style, {
+      position:'fixed',
+      inset:0,
+      background:'#000',
+      color:'#fff',
+      display:'flex',
+      alignItems:'center',
+      justifyContent:'center',
+      zIndex: 2147483647
+    });
+    ov.addEventListener('click', function(e){ e.stopPropagation(); e.preventDefault(); }, true);
+    document.body.appendChild(ov);
+  }
+  function removeOverlay(){
+    const o = document.getElementById(overlayId);
+    if(o) o.remove();
+  }
+
+  // Helper: return normalized key info
+  function getKeyInfo(e){
+    return {
+      key: (e.key || '').toLowerCase(),
+      code: (e.code || '').toLowerCase(),
+      keyCode: e.keyCode || e.which || 0,
+      ctrl: e.ctrlKey || false,
+      shift: e.shiftKey || false,
+      alt: e.altKey || false,
+      meta: e.metaKey || false
+    };
+  }
+
+  // Block many devtools / view-source combos (صامت — بدون إشعارات)
+  function handleKeydown(e){
+    const k = getKeyInfo(e);
+
+    const K = { F12: 123, U: 85, S: 83, I: 73, J: 74, C: 67, K: 75, P: 80, M: 77 };
+
+    const isF12 = (k.keyCode === K.F12) || k.key === 'f12' || k.code === 'f12';
+    const isCtrlU = (k.ctrl || k.meta) && (k.key === 'u' || k.keyCode === K.U);
+    const isCtrlS = (k.ctrl || k.meta) && (k.key === 's' || k.keyCode === K.S);
+    const isCtrlShiftI = (k.ctrl || k.meta) && k.shift && (k.key === 'i' || k.keyCode === K.I);
+    const isCtrlShiftJ = (k.ctrl || k.meta) && k.shift && (k.key === 'j' || k.keyCode === K.J);
+    const isCtrlShiftC = (k.ctrl || k.meta) && k.shift && (k.key === 'c' || k.keyCode === K.C);
+    const isCtrlShiftK = (k.ctrl || k.meta) && k.shift && (k.key === 'k' || k.keyCode === K.K);
+    const isCtrlShiftP = (k.ctrl || k.meta) && k.shift && (k.key === 'p' || k.keyCode === K.P);
+    const isCtrlShiftM = (k.ctrl || k.meta) && k.shift && (k.key === 'm' || k.keyCode === K.M);
+
+    if(isF12 || isCtrlU || isCtrlS || isCtrlShiftI || isCtrlShiftJ || isCtrlShiftC || isCtrlShiftK || isCtrlShiftP || isCtrlShiftM){
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+
+    // block contextmenu key (صامت)
+    if(k.keyCode === 93 || k.key === 'contextmenu' || k.code === 'contextmenu'){
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+  }
+
+  document.addEventListener('keydown', handleKeydown, true);
+
+  // Context menu block (اختياري وسطحي) — صامت
+  document.addEventListener('contextmenu', function(e){
+    e.preventDefault();
+  }, true);
+
+  // Detect DevTools by window resize diff
+  function detectByWindowSize(){
+    try{
+      const wDiff = Math.abs((window.outerWidth || 0) - (window.innerWidth || 0));
+      const hDiff = Math.abs((window.outerHeight || 0) - (window.innerHeight || 0));
+      return (wDiff > threshold) || (hDiff > threshold);
+    }catch(e){
+      return false;
+    }
+  }
+
+  // Simple console detector (best-effort) — عند فحص الكونسول سيُفعَّل overlay
+  const _detector = new Image();
+  Object.defineProperty(_detector, 'id', {
+    get: function(){
+      try{ createOverlay(); devtoolsOpen = true; }catch(e){}
+      return 'detector';
+    }
+  });
+
+  function checkDevTools(){
+    let detected = false;
+    if(detectByWindowSize()) detected = true;
+    try{ console.log(_detector); }catch(e){}
+    if(detected && !devtoolsOpen){
+      devtoolsOpen = true;
+      createOverlay();
+      console.warn('DevTools detected — overlay enabled.');
+    } else if(!detected && devtoolsOpen){
+      devtoolsOpen = false;
+      removeOverlay();
+    }
+  }
+
+  const intervalId = setInterval(checkDevTools, 1000);
+  window.addEventListener('resize', checkDevTools);
+
+  // Extra silent block for Ctrl/Cmd+U
+  document.addEventListener('keydown', function(e){
+    const k = getKeyInfo(e);
+    if((k.ctrl || k.meta) && k.key === 'u'){ e.preventDefault(); e.stopPropagation(); return false; }
+  }, true);
+
+  try{ console.info('Page protections (silent) enabled.'); }catch(e){}
+})();
+
+
+</script>
+
+</body></html>
